@@ -460,3 +460,36 @@ test("model outage preserves the typed answer and permits reveal/self-assessment
     0,
   );
 });
+
+test("shows a distinct colored label for every review result", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (let index = 0; index < 6; index++) await seed(page, index);
+  await start(page);
+  const colors = new Set<string>();
+  for (const [answer, label] of [
+    ["shore", "Correct"],
+    ["wrong", "Incorrect"],
+    ["close", "Partially correct"],
+    ["typpo", "Typo"],
+    ["unclear", "Needs review"],
+    ["", "Answer revealed"],
+  ]) {
+    if (answer) {
+      await page.getByLabel("Your translation").fill(answer);
+      await page.getByRole("button", { name: "Check answer" }).click();
+    } else {
+      await page.getByRole("button", { name: "Show answer" }).click();
+    }
+    const badge = page.locator(".review-verdict");
+    await expect(badge).toContainText(label);
+    colors.add(
+      await badge.evaluate(
+        (element) => getComputedStyle(element).backgroundColor,
+      ),
+    );
+    await page.getByRole("button", { name: "Review tomorrow" }).click();
+  }
+  expect(colors.size).toBe(6);
+});

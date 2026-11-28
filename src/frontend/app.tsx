@@ -86,19 +86,10 @@ function LoginPage() {
         webcards
       </a>
       <div className="login-card">
-        <span className="eyebrow">WELCOME BACK</span>
-        <h1>
-          A word today.
-          <br />
-          <em>Yours tomorrow.</em>
-        </h1>
-        <p className="login-intro">Translate what matters. Make it yours.</p>
+        <h1>Sign in</h1>
         <LoginForm />
         <InstallApp />
       </div>
-      <span className="login-footer">
-        A PERSONAL RUSSIAN / ENGLISH COMPANION
-      </span>
     </main>
   );
 }
@@ -109,10 +100,6 @@ function Workspace() {
       <Navigation />
       <Outlet />
       <InstallApp />
-      <footer className="site-footer">
-        <span>Small discoveries. Lasting vocabulary.</span>
-        <span>RUSSIAN / ENGLISH</span>
-      </footer>
     </div>
   );
 }

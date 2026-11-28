@@ -41,7 +41,7 @@ test("manifest and icons are public, with no Chromium installability errors", as
   );
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
     "content",
-    "#183e34",
+    "#f5f3ff",
   );
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
     "content",

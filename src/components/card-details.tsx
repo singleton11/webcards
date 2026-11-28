@@ -124,28 +124,9 @@ export function CardDetails({ initialCard }: { initialCard: Card }) {
         </section>
       ) : (
         <>
-          <section className="intro">
-            <div>
-              <span className="eyebrow">
-                {card.status === "archived"
-                  ? "ARCHIVED MEANING"
-                  : "A MEANING WORTH KEEPING"}
-              </span>
-              <h1>
-                Your words.
-                <br />
-                <em>Your context.</em>
-              </h1>
-            </div>
-            <p>
-              Content version {card.version}
-              <br />
-              Originally{" "}
-              {card.source === "ru"
-                ? "Russian to English"
-                : "English to Russian"}
-            </p>
-          </section>
+          <h1 className="page-title">
+            {card.status === "archived" ? "Archived card" : "Card"}
+          </h1>
           {message && (
             <p role="status" className="success-banner">
               {message}

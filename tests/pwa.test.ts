@@ -19,8 +19,8 @@ describe("PWA manifest and icons", () => {
       start_url: "/",
       scope: "/",
       display: "standalone",
-      background_color: "#f4f2e9",
-      theme_color: "#183e34",
+      background_color: "#f5f3ff",
+      theme_color: "#f5f3ff",
     });
   });
 

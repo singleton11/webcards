@@ -80,7 +80,7 @@ for (const viewport of [
     }) => {
       await page.goto("/list");
       await expect(
-        page.getByRole("heading", { name: "Your first keeper awaits." }),
+        page.getByRole("heading", { name: "No saved cards." }),
       ).toBeVisible();
       await translate(page);
       expect((await (await page.request.get("/api/cards")).json()).total).toBe(
@@ -399,4 +399,69 @@ test("asks before saving the same translation with different context", async ({
   await expect(page.locator(".saved-row [role=status]")).toHaveText("Saved");
   const { total } = await (await page.request.get("/api/cards")).json();
   expect(total).toBe(2);
+});
+
+test("scrolls for more cards, retries an interrupted batch and resets for search", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cards = [];
+  try {
+    for (let index = 0; index < 51; index++) {
+      const result = await page.request.post("/api/cards", {
+        headers: { origin },
+        data: {
+          requestId: crypto.randomUUID(),
+          source: "en",
+          model: "chatgpt-gpt-6-luna",
+          promptVersion: "translate-v1",
+          content: {
+            english: "word " + index,
+            russian: "слово " + index,
+            sense: "vocabulary",
+            context: "",
+            note: "",
+          },
+        },
+      });
+      expect(result.ok()).toBeTruthy();
+      cards.push((await result.json()).card);
+    }
+    await page.route(/\/api\/cards\?.*\bpage=2\b/, (route) =>
+      route.abort("failed"),
+    );
+    await page.goto("/list");
+    const rows = page.locator(".vocabulary-card");
+    await expect(rows).toHaveCount(50);
+    const first = await rows.first().getByRole("heading").textContent();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(
+      page.getByRole("button", { name: "Retry loading" }),
+    ).toBeVisible();
+    await expect(rows).toHaveCount(50);
+    await page.unroute(/\/api\/cards\?.*\bpage=2\b/);
+    await page.getByRole("button", { name: "Retry loading" }).click();
+    await expect(rows).toHaveCount(51);
+    await expect(rows.first().getByRole("heading")).toHaveText(first!);
+    await expect(page.getByRole("button", { name: "Next page" })).toHaveCount(
+      0,
+    );
+    await page.getByLabel("Search vocabulary").fill("word 49");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().getByRole("heading")).toHaveText("word 49");
+    await page.getByRole("button", { name: "Archived", exact: true }).click();
+    await expect(rows).toHaveCount(0);
+  } finally {
+    for (const card of cards) {
+      await page.request.post("/api/cards/" + card.id, {
+        headers: { origin },
+        data: {
+          action: "delete",
+          requestId: crypto.randomUUID(),
+          revision: card.revision,
+        },
+      });
+    }
+  }
 });
