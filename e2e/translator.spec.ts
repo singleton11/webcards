@@ -47,9 +47,7 @@ for (const viewport of [
         page.getByRole("heading", { name: "доброе утро" }),
       ).toBeVisible();
       await expect(
-        page.getByText("Only the meaning you choose is saved.", {
-          exact: true,
-        }),
+        page.getByRole("button", { name: "Add to my list", exact: true }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Swap languages" }).click();
       await expect(page.getByLabel("Source language")).toHaveValue("ru");

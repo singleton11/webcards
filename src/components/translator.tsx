@@ -69,22 +69,7 @@ export function Translator() {
   }
   return (
     <main className="translate-page">
-      <section className="intro">
-        <div>
-          <span className="eyebrow">
-            <span className="green-dot" /> WORDS WITH A PURPOSE
-          </span>
-          <h1>
-            Understand it now.
-            <br />
-            <em>Keep it for later.</em>
-          </h1>
-        </div>
-        <p>
-          A word, a phrase, a little context. <br />
-          Start with something you actually need.
-        </p>
-      </section>
+      <h1 className="page-title">Translate</h1>
       <section className="translator-grid" aria-label="Translator">
         <form
           className="input-card"
@@ -145,7 +130,6 @@ export function Translator() {
             aria-describedby="character-count"
           />
           <div className="input-meta">
-            <span>SHORT TEXT. REAL MEANING.</span>
             <span id="character-count">{text.length} / 500</span>
           </div>
           <div className="context-field">
@@ -181,33 +165,17 @@ export function Translator() {
         >
           <div className="result-topline">
             <span className="eyebrow">
-              {result ? names[result.target].toUpperCase() : "THE OTHER SIDE"}
-            </span>
-            <span className="result-number" aria-hidden="true">
-              02 /
+              {result ? names[result.target] : "Translation"}
             </span>
           </div>
           <div ref={resultRef} tabIndex={-1} className="result-content">
             {busy ? (
               <div role="status" className="result-empty">
-                <span className="loading-mark" aria-hidden="true">
-                  ...
-                </span>
-                <h2>
-                  Finding the
-                  <br />
-                  right words.
-                </h2>
-                <p>Looking for meaning, not just a match.</p>
+                <p>Translating…</p>
               </div>
             ) : error ? (
               <div role="alert" className="result-empty">
-                <span className="status-label">NOT TRANSLATED</span>
-                <h2>
-                  A little
-                  <br />
-                  interruption.
-                </h2>
+                <h2>Translation failed</h2>
                 <p>{error}</p>
                 <button
                   type="button"
@@ -219,12 +187,7 @@ export function Translator() {
               </div>
             ) : result?.status === "needs_context" ? (
               <div className="result-empty">
-                <span className="status-label">CONTEXT NEEDED</span>
-                <h2>
-                  Which meaning
-                  <br />
-                  did you mean?
-                </h2>
+                <h2>Context needed</h2>
                 <p role="status">{result.clarification}</p>
                 <p className="small-note">
                   Add a little context above the Translate button, then try
@@ -239,9 +202,7 @@ export function Translator() {
                 </p>
                 {result.alternatives.map((a, i) => (
                   <article className="translation-alternative" key={i}>
-                    <span className="sense-label">
-                      {String(i + 1).padStart(2, "0")} / {a.sense}
-                    </span>
+                    <span className="sense-label">{a.sense}</span>
                     <h2 lang={result.target}>{a.translation}</h2>
                     {a.note && <p>{a.note}</p>}
                     <SaveTranslation
@@ -258,42 +219,18 @@ export function Translator() {
                     />
                   </article>
                 ))}
-                <p className="small-note">
-                  Only the meaning you choose is saved.
-                </p>
               </div>
             ) : (
-              <div className="result-empty">
-                <span className="decorative-asterisk" aria-hidden="true">
-                  ✳
-                </span>
-                <h2>
-                  Every word
-                  <br />
-                  opens a door.
-                </h2>
-                <p>
-                  Your translation will appear here.
-                  <br />
-                  One clear meaning at a time.
-                </p>
-              </div>
+              <p className="result-empty">Your translation will appear here.</p>
             )}
-          </div>
-          <div className="result-bottomline">
-            <span>RUSSIAN + ENGLISH</span>
-            <span>MEANING FIRST</span>
           </div>
         </div>
       </section>
       <aside className="privacy-note">
         <span aria-hidden="true">↗</span>
         <p>
-          Only when you press Translate, your text and context go through
-          the configured proxy to OpenAI. Provider retention is not
-          yet verified: avoid sensitive text. Only cards you explicitly add are
-          kept in My list; translations are not saved automatically. Translation
-          needs an internet connection.
+          Translate sends your text and context to OpenAI. Provider retention is
+          not yet verified.
         </p>
       </aside>
     </main>

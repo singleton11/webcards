@@ -1,7 +1,7 @@
 "use client";
 import { CardReviewStats } from "@/components/card-review-stats";
 import { Link } from "react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cardRequest } from "@/lib/card-client";
 import type { CardList } from "@/lib/card-contracts";
 
@@ -9,13 +9,63 @@ export function VocabularyList() {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"active" | "archived">("active");
+  const [search, setSearch] = useState(0);
+  return (
+    <main className="vocabulary-page">
+      <h1 className="page-title">My list</h1>
+      <div className="list-toolbar">
+        <form
+          className="list-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setQuery(draft.trim());
+            setSearch((value) => value + 1);
+          }}
+        >
+          <label htmlFor="vocabulary-search" className="sr-only">
+            Search vocabulary
+          </label>
+          <input
+            id="vocabulary-search"
+            type="search"
+            maxLength={100}
+            placeholder="Search cards"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button className="primary-button">Search</button>
+        </form>
+        <div className="list-filters" aria-label="Card status">
+          {(["active", "archived"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={status === value}
+              onClick={() => setStatus(value)}
+            >
+              {value === "active" ? "Active" : "Archived"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <VocabularyResults key={status + search} query={query} status={status} />
+    </main>
+  );
+}
+
+function VocabularyResults({
+  query,
+  status,
+}: {
+  query: string;
+  status: "active" | "archived";
+}) {
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<CardList | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    setData(null);
     setError("");
     const params = new URLSearchParams({
       q: query,
@@ -28,7 +78,18 @@ export function VocabularyList() {
       AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
     )
       .then((result) => {
-        if (!controller.signal.aborted) setData(result);
+        if (controller.signal.aborted) return;
+        setData((previous) => {
+          if (!previous || result.page === 1) return result;
+          const seen = new Set(previous.cards.map((card) => card.id));
+          return {
+            ...result,
+            cards: [
+              ...previous.cards,
+              ...result.cards.filter((card) => !seen.has(card.id)),
+            ],
+          };
+        });
       })
       .catch((error) => {
         if (!controller.signal.aborted)
@@ -40,80 +101,30 @@ export function VocabularyList() {
       });
     return () => controller.abort();
   }, [query, status, page, refresh]);
+  const more = useRef<HTMLButtonElement>(null);
+  const hasMore = data && data.page * data.pageSize < data.total;
+  const nextPage = hasMore && data.page === page && !error ? page + 1 : null;
+  useEffect(() => {
+    if (
+      !more.current ||
+      nextPage === null ||
+      typeof IntersectionObserver === "undefined"
+    )
+      return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) setPage(nextPage);
+      },
+      { rootMargin: "300px 0px" },
+    );
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [nextPage]);
+
   return (
-    <main className="vocabulary-page">
-      <section className="intro">
-        <div>
-          <span className="eyebrow">
-            <span className="green-dot" /> YOUR VOCABULARY
-          </span>
-          <h1>
-            Small discoveries.
-            <br />
-            <em>Yours to keep.</em>
-          </h1>
-        </div>
-        <p>
-          One meaning at a time.
-          <br /> A personal collection, not a translation history.
-        </p>
-      </section>
-      <div className="list-toolbar">
-        <form
-          className="list-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setQuery(draft.trim());
-            setPage(1);
-            setRefresh((r) => r + 1);
-          }}
-        >
-          <label htmlFor="vocabulary-search" className="sr-only">
-            Search vocabulary
-          </label>
-          <input
-            id="vocabulary-search"
-            type="search"
-            maxLength={100}
-            placeholder="Find a word, meaning or context"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <button className="primary-button">Search</button>
-        </form>
-        <div className="list-filters" aria-label="Card status">
-          {(["active", "archived"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={status === value}
-              onClick={() => {
-                setStatus(value);
-                setPage(1);
-              }}
-            >
-              {value === "active" ? "Active" : "Archived"}
-            </button>
-          ))}
-        </div>
-      </div>
-      {error ? (
-        <div className="error-banner" role="alert">
-          <p>{error}</p>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => setRefresh((r) => r + 1)}
-          >
-            Retry loading
-          </button>
-        </div>
-      ) : !data ? (
-        <p role="status" className="list-summary">
-          Loading your vocabulary...
-        </p>
-      ) : (
-        <section aria-label="Saved vocabulary">
+    <section aria-label="Saved vocabulary">
+      {data ? (
+        <>
           <p role="status" className="list-summary">
             {data.total} {status} {data.total === 1 ? "card" : "cards"}
             {query ? " matching your search" : ""}
@@ -150,55 +161,45 @@ export function VocabularyList() {
             </div>
           ) : (
             <div className="list-empty">
-              <span className="eyebrow">ROOM FOR SOMETHING USEFUL</span>
               <h2>
                 {query
                   ? "No matching meanings."
                   : status === "archived"
                     ? "Nothing archived."
-                    : "Your first keeper awaits."}
+                    : "No saved cards."}
               </h2>
-              <p>
-                {query
-                  ? "Try either language, a meaning, or a little context."
-                  : status === "archived"
-                    ? "Archived cards stay here until you restore or delete them."
-                    : "Translate a word or phrase, then choose Add to my list. Nothing is saved automatically."}
-              </p>
-              <Link className="primary-button" to="/">
-                Translate something
-              </Link>
+              {!query && status === "active" && (
+                <Link className="primary-button" to="/">
+                  Translate
+                </Link>
+              )}
             </div>
           )}
-          {data.total > data.pageSize && (
-            <div className="pagination">
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={page === 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                Previous page
-              </button>
-              <span>
-                Page {page} of {Math.ceil(data.total / data.pageSize)}
-              </span>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={page * data.pageSize >= data.total}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next page
-              </button>
-            </div>
-          )}
-        </section>
-      )}
-      <p className="fine-print library-note">
-        Keep the meaning and context clear in both languages. Daily reviews
-        arrive in the next phase.
-      </p>
-    </main>
+        </>
+      ) : null}
+      {error ? (
+        <div className="error-banner" role="alert">
+          <p>{error}</p>
+          <button
+            className="secondary-button"
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            Retry loading
+          </button>
+        </div>
+      ) : !data || data.page !== page ? (
+        <p role="status" className="list-loading">
+          {data ? "Loading more cards…" : "Loading cards…"}
+        </p>
+      ) : nextPage !== null ? (
+        <button
+          ref={more}
+          className="secondary-button list-more"
+          onClick={() => setPage(nextPage)}
+        >
+          Load more cards
+        </button>
+      ) : null}
+    </section>
   );
 }

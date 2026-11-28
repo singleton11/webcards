@@ -68,7 +68,6 @@ export function LoginForm() {
         {busy ? "Signing in..." : "Sign in"}
         <span aria-hidden="true"> /</span>
       </button>
-      <p className="fine-print">Your private space. No public sign-ups.</p>
     </form>
   );
 }

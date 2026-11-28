@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useLocation } from "react-router";
 import { useState } from "react";
 export function Navigation() {
-  const path = useLocation().pathname;
+  const path = useLocation().pathname.replace(/\/+$/, "") || "/";
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function logout() {
@@ -28,7 +28,7 @@ export function Navigation() {
           <span className="brand-icon" aria-hidden="true">
             w.
           </span>
-          webcards<span className="private-label">PERSONAL EDITION</span>
+          webcards
         </Link>
         <nav aria-label="Main navigation">
           {[
@@ -39,7 +39,11 @@ export function Navigation() {
             <Link
               key={href}
               to={href}
-              aria-current={path === href ? "page" : undefined}
+              aria-current={
+                path === href || (href === "/list" && path.startsWith("/list/"))
+                  ? "page"
+                  : undefined
+              }
             >
               {label}
             </Link>

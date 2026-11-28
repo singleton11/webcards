@@ -20,6 +20,15 @@ async function request(command?: ReviewCommand): Promise<Today> {
     throw new Error(body.error || "Review is unavailable. Please retry.");
   return body;
 }
+const verdicts = {
+  correct: { label: "Correct", icon: "✓" },
+  incorrect: { label: "Incorrect", icon: "×" },
+  partial: { label: "Partially correct", icon: "◐" },
+  typo: { label: "Typo", icon: "✎" },
+  needs_review: { label: "Needs review", icon: "?" },
+  reveal: { label: "Answer revealed", icon: "↗" },
+};
+
 export function DailyReview() {
   const [today, setToday] = useState<Today | null>(null);
   const [answer, setAnswer] = useState("");
@@ -36,7 +45,8 @@ export function DailyReview() {
   useEffect(() => {
     void load();
   }, [load]);
-  const current = today?.session?.item;
+  const session = today?.session;
+  const current = session?.item;
   useEffect(() => {
     setAnswer(current?.answer ?? "");
   }, [current?.id, current?.answer]);
@@ -56,27 +66,15 @@ export function DailyReview() {
       setBusy(false);
     }
   }
+  const verdict =
+    current?.grade?.source === "reveal" ? "reveal" : current?.grade?.verdict;
   const defaultAction =
     current?.grade?.verdict === "correct" ||
     current?.grade?.verdict === "incorrect" ||
     current?.grade?.verdict === "partial";
   return (
     <main className="review-page">
-      <section className="intro review-intro">
-        <div>
-          <span className="eyebrow">A LITTLE, EVERY DAY</span>
-          <h1>
-            Make it
-            <br />
-            <em>second nature.</em>
-          </h1>
-        </div>
-        <p>
-          One meaning at a time.
-          <br />
-          Recall it today, meet it again when it is due.
-        </p>
-      </section>
+      <h1 className="page-title">Today</h1>
       <EveningReminder />
       {error && (
         <div className="error-banner" role="alert">
@@ -98,39 +96,26 @@ export function DailyReview() {
         <>
           <section className="review-stats" aria-label="Today's progress">
             <div>
-              <span>Today</span>
+              <span>Reviewed</span>
               <strong>{today.completed}</strong>
-              <p>distinct cards reviewed</p>
             </div>
             <div>
-              <span>Waiting</span>
+              <span>Due</span>
               <strong>{today.dueCards}</strong>
-              <p>due cards / {today.dueDirections} directions</p>
             </div>
             <div>
               <span>Total cards</span>
               <strong>{today.totalCards}</strong>
-              <p>active vocabulary cards</p>
             </div>
           </section>
-          <p className="review-caption">
-            Day: {today.day} ({today.timezone}) - {today.attempts}{" "}
-            {today.attempts === 1 ? "answer" : "answers"}. Answered cards rest
-            in both directions until at least tomorrow.
-          </p>
           {!current ? (
             <section className="review-empty">
-              <span className="eyebrow">YOUR NEXT CHAPTER</span>
-              <h2>
-                {today.dueCards
-                  ? "Ready when you are."
-                  : "You're all caught up."}
-              </h2>
-              <p>
-                {today.dueCards
-                  ? "Keep going through all available cards, one at a time."
-                  : "Missed cards return tomorrow. Correct answers return when spaced repetition makes them due."}
-              </p>
+              {today.dueCards === 0 && (
+                <>
+                  <h2>You're all caught up.</h2>
+                  {today.attempts > 0 && <p>Missed cards return tomorrow.</p>}
+                </>
+              )}
               {today.dueCards > 0 && (
                 <button
                   className="primary-button"
@@ -141,7 +126,7 @@ export function DailyReview() {
                 </button>
               )}{" "}
               <Link className="secondary-button review-link" to="/">
-                Translate something
+                Translate
               </Link>
             </section>
           ) : (
@@ -152,7 +137,10 @@ export function DailyReview() {
                     ? "RUSSIAN TO ENGLISH"
                     : "ENGLISH TO RUSSIAN"}
                 </span>
-                <span>{today.session?.remaining} cards left</span>
+                <span>
+                  {session?.remaining}{" "}
+                  {session?.remaining === 1 ? "card" : "cards"} left
+                </span>
               </div>
               <h2 lang={current.direction === "ru-en" ? "ru" : "en"}>
                 {current.prompt}
@@ -223,13 +211,16 @@ export function DailyReview() {
                   </p>
                 </form>
               )}
-              {current.grade && (
-                <div className="review-feedback" aria-live="polite">
-                  <span className="eyebrow">
-                    {current.grade.source === "reveal"
-                      ? "ANSWER REVEALED"
-                      : current.grade.verdict.replace("_", " ").toUpperCase()}
-                  </span>
+              {current.grade && verdict && (
+                <div
+                  className="review-feedback"
+                  data-verdict={verdict}
+                  aria-live="polite"
+                >
+                  <div className="review-verdict">
+                    <span aria-hidden="true">{verdicts[verdict].icon}</span>
+                    {verdicts[verdict].label}
+                  </div>
                   <h3>Saved answer</h3>
                   <p
                     className="review-reference"
@@ -242,7 +233,9 @@ export function DailyReview() {
                       Your answer: <strong>{current.answer}</strong>
                     </p>
                   )}
-                  <p>{current.grade.reason}</p>
+                  {current.grade.source === "model" && (
+                    <p>{current.grade.reason}</p>
+                  )}
                   {current.grade.correction && (
                     <p>Suggested correction: {current.grade.correction}</p>
                   )}
@@ -315,10 +308,10 @@ export function DailyReview() {
                 className="text-button review-end"
                 disabled={busy}
                 onClick={() =>
-                  void act({ action: "end", sessionId: today.session!.id })
+                  void act({ action: "end", sessionId: session!.id })
                 }
               >
-                End session without rating remaining questions
+                End session
               </button>
             </section>
           )}

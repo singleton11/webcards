@@ -33,7 +33,9 @@ const mock = createServer(async (req, res) => {
                 ? "needs_review"
                 : input.answer === "shore"
                   ? "correct"
-                  : "incorrect",
+                  : input.answer === "close"
+                    ? "partial"
+                    : "incorrect",
           reason: "Fixture judgment for the saved meaning.",
           correction: input.reference,
         }
