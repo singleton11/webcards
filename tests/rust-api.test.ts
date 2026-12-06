@@ -70,13 +70,13 @@ beforeAll(async () => {
     let text = "";
     for await (const chunk of req) text += chunk;
     const payload = JSON.parse(text);
-    if (req.url !== "/v1/responses" || req.headers.authorization !== "Bearer fixture-only" || payload.model !== "gpt-6-luna") {
+    if (req.url !== "/v1/messages" || req.headers["x-api-key"] !== "fixture-only" || req.headers["anthropic-version"] !== "2023-06-01" || payload.model !== "claude-haiku-5-5") {
       res.writeHead(400).end();
       return;
     }
     await delay(250);
     const body =
-      payload.text.format.name === "grading"
+      payload.system.startsWith("You assess")
         ? { verdict: "correct", reason: "Fixture judgment.", correction: null }
         : {
             status: "ok",
@@ -88,13 +88,9 @@ beforeAll(async () => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
-        status: "completed",
-        output: [
-          {
-            type: "message",
-            content: [{ type: "output_text", text: JSON.stringify(body) }],
-          },
-        ],
+        type: "message",
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: JSON.stringify(body) }],
         usage: { input_tokens: 1, output_tokens: 1 },
       }),
     );
@@ -366,7 +362,7 @@ describe.sequential(
       });
       const second = {
         ...save,
-        model: "gpt-6-luna",
+        model: "claude-haiku-5-5",
         requestId: crypto.randomUUID(),
         content: {
           ...save.content,
@@ -434,7 +430,7 @@ describe.sequential(
       expect(b.status).toBe(200);
       expect(conflict.status).toBe(409);
       const translation = await a.json();
-      expect(translation.model).toBe("gpt-6-luna");
+      expect(translation.model).toBe("claude-haiku-5-5");
       expect(translation).toEqual(await b.json());
       expect(calls - previous).toBe(1);
       const replay = await request("/api/translate", post(input));

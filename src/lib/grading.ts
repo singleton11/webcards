@@ -1,7 +1,13 @@
 import { z } from "zod";
 import type { Pool } from "pg";
 import type { CardContent } from "./card-contracts";
-import { boundedText, parseResponse, type ModelConfig } from "./model";
+import {
+  boundedText,
+  messagesRequest,
+  parseResponse,
+  RETRYABLE_STATUS,
+  type ModelConfig,
+} from "./model";
 import {
   gradeSchema,
   ReviewError,
@@ -35,51 +41,26 @@ export async function gradeAnswer(
     );
   const signal = AbortSignal.timeout(config.deadlineMs ?? 20_000);
   const schema = z.toJSONSchema(gradeSchema);
-  delete schema.$schema;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await fetcher(
-        config.baseURL.replace(/\/$/, "") + "/responses",
-        {
-          method: "POST",
+        ...messagesRequest(
+          config,
           signal,
-          redirect: "error",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer " + config.apiKey,
-          },
-          body: JSON.stringify({
-            model: config.model,
-            stream: true,
-            store: false,
-            reasoning: { effort: "low" },
-            max_output_tokens: 600,
-            input: [
-              { role: "system", content: GRADING_PROMPT },
-              {
-                role: "user",
-                content: JSON.stringify({
-                  ...reviewSides(content, direction),
-                  sense: content.sense,
-                  context: content.context,
-                  answer,
-                }),
-              },
-            ],
-            text: {
-              format: {
-                type: "json_schema",
-                name: "grading",
-                strict: true,
-                schema,
-              },
-            },
+          GRADING_PROMPT,
+          JSON.stringify({
+            ...reviewSides(content, direction),
+            sense: content.sense,
+            context: content.context,
+            answer,
           }),
-        },
+          2000,
+          schema,
+        ),
       );
       if (!response.ok) {
         await response.body?.cancel();
-        if (attempt === 0 && [429, 502, 503, 504].includes(response.status))
+        if (attempt === 0 && RETRYABLE_STATUS.includes(response.status))
           continue;
         throw new ReviewError(
           502,
@@ -87,11 +68,7 @@ export async function gradeAnswer(
           "Grading is unavailable. No schedule changed; retry or reveal for self-assessment.",
         );
       }
-      const result = parseResponse(
-        await boundedText(response),
-        response.headers.get("content-type")?.includes("text/event-stream") ??
-          false,
-      );
+      const result = parseResponse(await boundedText(response));
       return {
         ...gradeSchema.parse(JSON.parse(result.text)),
         source: "model",
