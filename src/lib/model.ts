@@ -39,61 +39,83 @@ export async function boundedText(response: Response) {
     await reader.cancel().catch(() => {});
   }
 }
-export function parseResponse(
-  body: string,
-  eventStream: boolean,
-): { text: string; inputTokens: number; outputTokens: number } {
-  let response: Record<string, unknown>;
-  if (eventStream) {
-    const events = body.replaceAll("\r\n", "\n").split("\n\n");
-    let completed: Record<string, unknown> | undefined;
-    for (const event of events) {
-      const data = event
-        .split("\n")
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).trimStart())
-        .join("\n");
-      if (!data || data === "[DONE]") continue;
-      const parsed = JSON.parse(data);
-      if (
-        ["response.failed", "response.incomplete", "error"].includes(
-          parsed.type,
-        )
+export const ANTHROPIC_VERSION = "2023-06-01";
+/** Structured outputs reject length and count constraints; zod validates them after parsing. */
+export function apiSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(apiSchema);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (
+      ["$schema", "minLength", "maxLength", "minItems", "maxItems"].includes(
+        key,
       )
-        throw new Error("Model did not complete");
-      if (parsed.type === "response.completed") completed = parsed.response;
-    }
-    if (!completed) throw new Error("Missing model completion");
-    response = completed;
-  } else response = JSON.parse(body);
-  if (response.status !== "completed")
-    throw new Error("Model did not complete");
-  const output = z
-    .array(
-      z.object({
-        type: z.string(),
-        content: z
-          .array(z.object({ type: z.string(), text: z.string().optional() }))
-          .optional(),
-      }),
     )
-    .parse(response.output);
-  const text = output
-    .filter((o) => o.type === "message")
-    .flatMap((o) => o.content ?? [])
-    .filter((o) => o.type === "output_text")
-    .map((o) => o.text ?? "")
-    .join("");
-  const usage = z
+      continue;
+    if (key === "type" && Array.isArray(item))
+      out.anyOf = item.map((type) => ({ type }));
+    else out[key] = apiSchema(item);
+  }
+  return out;
+}
+export function messagesRequest(
+  config: ModelConfig,
+  signal: AbortSignal,
+  system: string,
+  user: string,
+  maxTokens: number,
+  schema: unknown,
+): [string, RequestInit] {
+  return [
+    config.baseURL.replace(/\/$/, "") + "/messages",
+    {
+      method: "POST",
+      signal,
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": config.apiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        max_tokens: maxTokens,
+        system,
+        messages: [{ role: "user", content: user }],
+        output_config: {
+          effort: "low",
+          format: { type: "json_schema", schema: apiSchema(schema) },
+        },
+      }),
+    },
+  ];
+}
+export const RETRYABLE_STATUS = [429, 500, 502, 503, 504, 529];
+export function parseResponse(body: string): {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+} {
+  const response = z
     .object({
-      input_tokens: z.number().int().nonnegative(),
-      output_tokens: z.number().int().nonnegative(),
+      type: z.literal("message"),
+      stop_reason: z.literal("end_turn"),
+      content: z.array(
+        z.object({ type: z.string(), text: z.string().optional() }),
+      ),
+      usage: z.object({
+        input_tokens: z.number().int().nonnegative(),
+        output_tokens: z.number().int().nonnegative(),
+      }),
     })
-    .parse(response.usage);
+    .parse(JSON.parse(body));
   return {
-    text,
-    inputTokens: usage.input_tokens,
-    outputTokens: usage.output_tokens,
+    text: response.content
+      .filter((block) => block.type === "text")
+      .map((block) => block.text ?? "")
+      .join(""),
+    inputTokens: response.usage.input_tokens,
+    outputTokens: response.usage.output_tokens,
   };
 }
 export async function translate(
@@ -113,52 +135,27 @@ export async function translate(
     inputTokens = 0,
     outputTokens = 0;
   const schema = z.toJSONSchema(modelResultSchema);
-  delete schema.$schema;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       calls++;
       const response = await fetcher(
-        config.baseURL.replace(/\/$/, "") + "/responses",
-        {
-          method: "POST",
+        ...messagesRequest(
+          config,
           signal,
-          redirect: "error",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer " + config.apiKey,
-          },
-          body: JSON.stringify({
-            model: config.model,
-            stream: true,
-            store: false,
-            reasoning: { effort: "low" },
-            max_output_tokens: 1200,
-            input: [
-              { role: "system", content: TRANSLATION_PROMPT },
-              {
-                role: "user",
-                content: JSON.stringify({
-                  source: input.source,
-                  target: input.target,
-                  text: input.text,
-                  context: input.context,
-                }),
-              },
-            ],
-            text: {
-              format: {
-                type: "json_schema",
-                name: "translation",
-                strict: true,
-                schema,
-              },
-            },
+          TRANSLATION_PROMPT,
+          JSON.stringify({
+            source: input.source,
+            target: input.target,
+            text: input.text,
+            context: input.context,
           }),
-        },
+          4000,
+          schema,
+        ),
       );
       if (!response.ok) {
         await response.body?.cancel();
-        if ([429, 502, 503, 504].includes(response.status) && attempt === 0)
+        if (RETRYABLE_STATUS.includes(response.status) && attempt === 0)
           continue;
         throw new TranslationError(
           "model_unavailable",
@@ -166,11 +163,7 @@ export async function translate(
           "The translation service is unavailable. Your text is still here; try again later.",
         );
       }
-      const parsed = parseResponse(
-        await boundedText(response),
-        response.headers.get("content-type")?.includes("text/event-stream") ??
-          false,
-      );
+      const parsed = parseResponse(await boundedText(response));
       inputTokens += parsed.inputTokens;
       outputTokens += parsed.outputTokens;
       const result = modelResultSchema.parse(JSON.parse(parsed.text));

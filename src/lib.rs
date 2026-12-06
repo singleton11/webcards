@@ -108,7 +108,7 @@ impl App {
         if env_default("MODEL_NAME", model::MODEL) != model::MODEL {
             return Err("Invalid MODEL_NAME.".into());
         }
-        let model_url = env_default("MODEL_BASE_URL", "http://127.0.0.1:18317/v1");
+        let model_url = env_default("MODEL_BASE_URL", "https://api.anthropic.com/v1");
         let parsed = reqwest::Url::parse(&model_url).map_err(|_| "Invalid MODEL_BASE_URL")?;
         if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
             return Err("Invalid MODEL_BASE_URL.".into());

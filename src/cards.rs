@@ -314,7 +314,7 @@ pub(crate) async fn handler(
         let mut save: Save = serde_json::from_value(raw).map_err(|_| validation(VALIDATION))?;
         save.content.validate()?;
         if !matches!(save.source.as_str(), "ru" | "en")
-            || !matches!(save.model.as_str(), model::MODEL | model::LEGACY_MODEL)
+            || (save.model != model::MODEL && !model::LEGACY_MODELS.contains(&save.model.as_str()))
             || save.prompt_version.is_empty()
             || save.prompt_version.len() > 80
             || !save

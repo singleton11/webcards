@@ -69,6 +69,6 @@ export function testEnvironment(
     BETTER_AUTH_SECRET: "isolated-test-secret-not-for-deployment-1234",
     OWNER_USERNAME: "owner",
     MODEL_API_KEY: "fixture-only",
-    MODEL_NAME: "gpt-6-luna",
+    MODEL_NAME: "claude-haiku-5-5",
   });
 }

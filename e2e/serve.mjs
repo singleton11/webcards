@@ -14,17 +14,17 @@ const mock = createServer(async (req, res) => {
   let raw = "";
   for await (const chunk of req) raw += chunk;
   if (
-    req.url !== "/v1/responses" ||
+    req.url !== "/v1/messages" ||
     req.method !== "POST" ||
-    req.headers.authorization !== "Bearer fixture-only"
+    req.headers["x-api-key"] !== "fixture-only"
   ) {
     res.writeHead(400).end();
     return;
   }
   const request = JSON.parse(raw),
-    input = JSON.parse(request.input[1].content);
+    input = JSON.parse(request.messages[0].content);
   const payload =
-    request.text?.format?.name === "grading"
+    request.system?.startsWith("You assess")
       ? {
           verdict:
             input.answer === "typpo"
@@ -75,20 +75,13 @@ const mock = createServer(async (req, res) => {
               clarification: null,
             };
   const completed = {
-    type: "response.completed",
-    response: {
-      status: "completed",
-      output: [
-        {
-          type: "message",
-          content: [{ type: "output_text", text: JSON.stringify(payload) }],
-        },
-      ],
-      usage: { input_tokens: 20, output_tokens: 15 },
-    },
+    type: "message",
+    stop_reason: "end_turn",
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+    usage: { input_tokens: 20, output_tokens: 15 },
   };
-  res.writeHead(200, { "content-type": "text/event-stream" });
-  res.end("data: " + JSON.stringify(completed) + "\n\ndata: [DONE]\n\n");
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify(completed));
 });
 async function port() {
   const s = createSocketServer();
@@ -191,7 +184,7 @@ try {
     BETTER_AUTH_SECRET: "isolated-test-secret-not-for-deployment-1234",
     OWNER_USERNAME: "owner",
     MODEL_API_KEY: "fixture-only",
-    MODEL_NAME: "gpt-6-luna",
+    MODEL_NAME: "claude-haiku-5-5",
     MODEL_BASE_URL: "http://127.0.0.1:" + modelPort + "/v1",
     TRANSLATIONS_PER_DAY: "100",
   };

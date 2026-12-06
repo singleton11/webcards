@@ -24,7 +24,7 @@ Webcards publishes a web app manifest, including install icons and standalone di
 - Responsive private-workspace translator with separate credentials, vocabulary, and review progress for each locally provisioned account. Russian-to-English and English-to-Russian directions, optional context, ambiguity questions, explicit-submit behavior, and retained input on errors.
 - Private username/password login compatible with the existing Better Auth password hashes and signed sessions; public signup is disabled. Accounts are provisioned only through a trusted local CLI operation using Better Auth's password implementation. Rust verifies the hashes and stores sessions in PostgreSQL.
 - PostgreSQL-backed per-account preferences and atomic per-account/day translation-request limits. The legacy daily-goal preference is retained in storage but no longer limits or appears in the quiz. Better Auth schema updates and versioned, checksum-verified application migrations are separate.
-- Server-only Responses adapter for CLIProxyAPI pinned to `gpt-6-luna`, with strict request/result validation, no provider-side response storage, a bounded SSE parser, one bounded retry, a 20-second overall deadline, and a two-request concurrency limit.
+- Server-only Anthropic Messages API adapter pinned to `claude-haiku-5-5` (low effort, JSON-schema structured outputs), with strict result validation, a bounded response reader, one bounded retry, a 20-second overall deadline, and a two-request concurrency limit.
 - Translation alone never creates a card or permanent translation history. A bounded in-process, 60-second translation request-ID replay window prevents retries from calling the model twice while the single local process is running.
 - **Today** shows distinct cards reviewed, eligible due cards and directions, and the server-configured day/timezone (UTC in the current deployment). There is no daily quiz length or new-card cap. There are no reminders or offline inference.
 
@@ -83,7 +83,7 @@ No production host, public signup, reverse proxy, Docker deployment, production 
    unset WEBCARDS_PASSWORD
    ```
 
-7. Set `MODEL_BASE_URL=http://127.0.0.1:18317/v1`, `MODEL_NAME=gpt-6-luna`, and the dedicated `MODEL_API_KEY` in `.env.local`.
+7. Set `MODEL_BASE_URL=https://api.anthropic.com/v1`, `MODEL_NAME=claude-haiku-5-5`, and a dedicated Anthropic API key as `MODEL_API_KEY` in `.env.local`. Cards saved by the earlier `gpt-6-luna` adapter remain valid.
 8. Start the local-only app: `npm run dev`; open `http://127.0.0.1:3000`. Vite serves the frontend on port 3000 and proxies `/api/*` to the API on loopback port 3001. If those ports are occupied, set `WEBCARDS_DEV_PORT` and `PORT` in the environment before starting, and set `BETTER_AUTH_URL` in `.env.local` to the matching frontend origin. In production, `npm run build` creates `dist/frontend` and `dist/webcards-api`; `npm start` runs only the Rust API, so a static host such as Caddy must serve the frontend.
 
 Database creation and the application credential are intentionally operator-managed; the project does not silently alter the shared PostgreSQL or CLIProxyAPI service. `scripts/model-smoke.ts` runs one generic phrase in each direction when explicitly invoked via `npm run model:smoke`. This incurs real model requests; no quality benchmark or permitted-use/privacy review is implied.
