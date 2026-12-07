@@ -65,8 +65,33 @@ impl App {
     ) -> Result<Value> {
         let url = format!("{}/messages", self.config.model_url.trim_end_matches('/'));
         let payload = json!({"model":MODEL,"max_tokens":max,"system":prompt,"messages":[{"role":"user","content":input.to_string()}],"output_config":{"effort":"low","format":{"type":"json_schema","schema":api_schema(schema)}}});
-        let mut last = None;
-        for attempt in 0..2 {
+        let unavailable = || {
+            ApiError::new(
+                502,
+                "model_unavailable",
+                "The model service is unavailable. Please retry; no schedule changed.",
+            )
+        };
+        let invalid = || {
+            ApiError::new(
+                502,
+                "invalid_model_response",
+                "No reliable model response was returned.",
+            )
+        };
+        let timeout = || {
+            ApiError::new(
+                504,
+                "model_timeout",
+                "The model request took too long. Please retry; no review schedule changed.",
+            )
+        };
+        let mut last = unavailable();
+        // Each attempt is a billed call; callers reserve budget for exactly two.
+        for attempt in 0..2u8 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
             let response = match tokio::time::timeout(
                 Duration::from_secs(20),
                 self.client
@@ -78,110 +103,126 @@ impl App {
             )
             .await
             {
-                Err(_) => {
-                    return Err(ApiError::new(
-                        504,
-                        "model_timeout",
-                        "The model request took too long. Please retry; no review schedule changed.",
-                    ));
-                }
-                Ok(Err(_)) => {
-                    last = Some("model_unavailable");
+                Err(_) => return Err(timeout()),
+                Ok(Err(error)) => {
+                    tracing::warn!(
+                        event = "model_failure",
+                        task = name,
+                        attempt,
+                        cause = "send",
+                        connect = error.is_connect(),
+                        request_timeout = error.is_timeout()
+                    );
+                    last = unavailable();
                     continue;
                 }
                 Ok(Ok(v)) => v,
             };
+            let status = response.status().as_u16();
             if !response.status().is_success() {
-                let status = response.status().as_u16();
-                if attempt == 0 && matches!(status, 429 | 500 | 502 | 503 | 504 | 529) {
-                    last = Some("model_unavailable");
+                tracing::warn!(
+                    event = "model_failure",
+                    task = name,
+                    attempt,
+                    cause = "status",
+                    status
+                );
+                if matches!(status, 408 | 429 | 500 | 502 | 503 | 504 | 529) {
+                    last = unavailable();
                     continue;
                 }
-                return Err(ApiError::new(
-                    502,
-                    "model_unavailable",
-                    "The model service is unavailable. Please retry; no schedule changed.",
-                ));
+                return Err(unavailable());
             }
             let mut stream = response.bytes_stream();
             let mut bytes = Vec::new();
             let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            let mut interrupted = false;
             loop {
                 match tokio::time::timeout_at(deadline, stream.next()).await {
-                    Err(_) => {
-                        return Err(ApiError::new(
-                            504,
-                            "model_timeout",
-                            "The model request took too long. Please retry; no review schedule changed.",
-                        ));
-                    }
+                    Err(_) => return Err(timeout()),
                     Ok(None) => break,
-                    Ok(Some(Err(_))) => break,
+                    Ok(Some(Err(_))) => {
+                        // A dropped connection is transient, not a malformed answer.
+                        interrupted = true;
+                        break;
+                    }
                     Ok(Some(Ok(chunk))) => {
                         if bytes.len() + chunk.len() > 128_000 {
-                            return Err(ApiError::new(
-                                502,
-                                "invalid_model_response",
-                                "No reliable model response was returned.",
-                            ));
+                            tracing::warn!(
+                                event = "model_failure",
+                                task = name,
+                                attempt,
+                                cause = "oversized"
+                            );
+                            return Err(invalid());
                         }
                         bytes.extend_from_slice(&chunk)
                     }
                 }
             }
-            let body = String::from_utf8(bytes).map_err(|_| {
-                ApiError::new(
-                    502,
-                    "invalid_model_response",
-                    "No reliable model response was returned.",
-                )
-            })?;
-            match parse_response(&body).and_then(|v| {
-                let valid = if name == "grading" {
-                    validate_grade(&v)
-                } else {
-                    validate_translation(&v)
-                };
-                valid.map(|_| v).map_err(|_| ())
-            }) {
+            if interrupted {
+                tracing::warn!(
+                    event = "model_failure",
+                    task = name,
+                    attempt,
+                    cause = "body_interrupted",
+                    received = bytes.len()
+                );
+                last = unavailable();
+                continue;
+            }
+            let parsed = std::str::from_utf8(&bytes)
+                .map_err(|_| "utf8")
+                .and_then(parse_response)
+                .and_then(|v| {
+                    let valid = if name == "grading" {
+                        validate_grade(&v)
+                    } else {
+                        validate_translation(&v)
+                    };
+                    valid.map(|_| v).map_err(|_| "contract")
+                });
+            match parsed {
                 Ok(v) => return Ok(v),
-                Err(()) => {
-                    last = Some("invalid_model_response");
-                    if attempt == 1 {
-                        return Err(ApiError::new(
-                            502,
-                            "invalid_model_response",
-                            "No reliable model response was returned.",
-                        ));
-                    }
+                Err(cause) => {
+                    tracing::warn!(
+                        event = "model_failure",
+                        task = name,
+                        attempt,
+                        cause,
+                        received = bytes.len()
+                    );
+                    last = invalid();
                 }
             }
         }
-        Err(ApiError::new(
-            502,
-            last.unwrap_or("model_unavailable"),
-            "The model service is unavailable. Please retry.",
-        ))
+        Err(last)
     }
 }
 /// Reads a non-streaming Messages API response and returns the JSON document in its text blocks.
-fn parse_response(body: &str) -> std::result::Result<Value, ()> {
-    let r: Value = serde_json::from_str(body).map_err(|_| ())?;
-    if r["type"] != "message" || r["stop_reason"] != "end_turn" {
-        return Err(());
+fn parse_response(body: &str) -> std::result::Result<Value, &'static str> {
+    let r: Value = serde_json::from_str(body).map_err(|_| "envelope_json")?;
+    if r["type"] != "message" {
+        return Err("envelope_type");
+    }
+    match r["stop_reason"].as_str() {
+        Some("end_turn") => {}
+        Some("max_tokens") => return Err("stop_max_tokens"),
+        Some("refusal") => return Err("stop_refusal"),
+        _ => return Err("stop_other"),
     }
     let mut text = String::new();
-    for c in r["content"].as_array().ok_or(())? {
+    for c in r["content"].as_array().ok_or("content")? {
         if c["type"] == "text" {
-            text.push_str(c["text"].as_str().ok_or(())?)
+            text.push_str(c["text"].as_str().ok_or("content")?)
         }
     }
     if r["usage"]["input_tokens"].as_u64().is_none()
         || r["usage"]["output_tokens"].as_u64().is_none()
     {
-        return Err(());
+        return Err("usage");
     }
-    serde_json::from_str(&text).map_err(|_| ())
+    serde_json::from_str(&text).map_err(|_| "output_json")
 }
 /// Structured outputs reject length and count constraints; the validators below enforce them.
 fn api_schema(mut v: Value) -> Value {
