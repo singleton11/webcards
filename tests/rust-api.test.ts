@@ -654,6 +654,17 @@ describe.sequential(
         totalCards: 205,
         session: { remaining: 205 },
       });
+      const ids = async (sql: string) =>
+        (await db.query(sql, [stress])).rows.map((r) => r.id as string);
+      const queued = await ids(
+        "SELECT i.card_id AS id FROM review_items i JOIN review_sessions s ON s.id=i.session_id WHERE s.owner_id=$1 AND s.active ORDER BY i.position",
+      );
+      const created = await ids(
+        "SELECT id FROM cards WHERE owner_id=$1 ORDER BY created_at,id",
+      );
+      expect([...queued].sort()).toEqual([...created].sort());
+      // All 205 are new: Rust shuffles that group instead of replaying the order they were added in.
+      expect(queued).not.toEqual(created);
       const itemId = today.session.item.id;
       expect(
         (await request("/api/reviews", post({ action: "reveal", itemId })))

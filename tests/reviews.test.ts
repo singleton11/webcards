@@ -202,6 +202,43 @@ describe("daily reviews", () => {
     expect(first.session?.item?.reference).toBeNull();
     expect(resumed.session?.item?.id).toBe(first.session?.item?.id);
   });
+  it("keeps missed, introduced and new groups in order and shuffles cards inside them", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 18; i++) ids.push((await save(i)).cardId);
+    await getToday(getDb(), owner, now);
+    const learning = ids.slice(0, 6),
+      introduced = ids.slice(6, 12);
+    await getDb().query(
+      `UPDATE review_schedules SET state=jsonb_set(state,'{state}','1') WHERE card_id=ANY($1::uuid[])`,
+      [learning],
+    );
+    await getDb().query(
+      "INSERT INTO review_introductions(card_id,introduced_at) SELECT unnest($1::uuid[]),$2",
+      [introduced, now],
+    );
+    const orders = new Set<string>();
+    for (let run = 0; run < 4; run++) {
+      const started = await startReview(getDb(), owner, now);
+      const items = (
+        await getDb().query(
+          "SELECT card_id FROM review_items WHERE session_id=$1 ORDER BY position",
+          [started.session!.id],
+        )
+      ).rows.map((r) => r.card_id as string);
+      expect(items).toHaveLength(18);
+      const sorted = (list: string[]) => [...list].sort();
+      expect(sorted(items.slice(0, 6))).toEqual(sorted(learning));
+      if (run === 0) {
+        expect(sorted(items.slice(6, 12))).toEqual(sorted(introduced));
+        expect(sorted(items.slice(12))).toEqual(sorted(ids.slice(12)));
+      }
+      // Later runs: the first run introduced the new cards, so 12 share group 1.
+      orders.add(items.join());
+      await endReview(getDb(), owner, started.session!.id);
+    }
+    // Each session shuffles 6 + 12 cards: four identical orders by chance is ~1e-38.
+    expect(orders.size).toBeGreaterThan(1);
+  });
   it("drains every eligible card once, regardless of result, including cards saved after finishing", async () => {
     for (let i = 0; i < 14; i++) await save(i);
     let today = await startReview(getDb(), owner, now);

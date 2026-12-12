@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { CardInput } from "ts-fsrs";
 import type { CardContent } from "./card-contracts";
@@ -226,6 +226,27 @@ export async function getToday(
     };
   });
 }
+/**
+ * Shuffles each run of equal keys in place and keeps the runs in their order.
+ * Session cards keep their priority groups, but no fixed sequence inside a group.
+ * `below(n)` returns an integer in [0, n).
+ */
+export function shuffleWithinGroups<T>(
+  items: T[],
+  key: (item: T) => unknown,
+  below: (n: number) => number = randomInt,
+) {
+  for (let start = 0; start < items.length;) {
+    let end = start + 1;
+    while (end < items.length && key(items[end]) === key(items[start])) end++;
+    for (let i = end - 1; i > start; i--) {
+      const j = start + below(i - start + 1);
+      [items[i], items[j]] = [items[j], items[i]];
+    }
+    start = end;
+  }
+  return items;
+}
 export async function startReview(db: Pool, owner: string, now = new Date()) {
   await transaction(db, owner, async (c) => {
     await ensureSchedules(c, owner, now);
@@ -258,7 +279,7 @@ export async function startReview(db: Pool, owner: string, now = new Date()) {
       SELECT * FROM ranked WHERE rank=1 ORDER BY priority,due_at,id`,
       [owner, now, localDay(now, p.timezone), p.timezone],
     );
-    const selected = candidates.rows;
+    const selected = shuffleWithinGroups(candidates.rows, (r) => r.priority);
     if (!selected.length) return;
     const sessionId = randomUUID();
     await c.query(

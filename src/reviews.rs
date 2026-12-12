@@ -129,6 +129,18 @@ async fn today(app: &App, owner: &str, now: DateTime<Utc>) -> Result<Value> {
     c.commit().await?;
     Ok(result)
 }
+/// Shuffles each run of equal keys in place and keeps the runs in their order.
+/// Session cards keep their priority groups, but no fixed sequence inside a group.
+fn shuffle_within_groups<T, K: PartialEq>(
+    items: &mut [T],
+    key: impl Fn(&T) -> K,
+    rng: &mut impl rand::Rng,
+) {
+    use rand::seq::SliceRandom;
+    for group in items.chunk_by_mut(|a, b| key(a) == key(b)) {
+        group.shuffle(rng);
+    }
+}
 async fn start(app: &App, owner: &str, now: DateTime<Utc>) -> Result<()> {
     let mut c = app.transaction(owner).await?;
     ensure(&mut c, owner, now).await?;
@@ -156,6 +168,11 @@ async fn start(app: &App, owner: &str, now: DateTime<Utc>) -> Result<()> {
         .bind(&tz)
         .fetch_all(&mut *c)
         .await?;
+    let mut rows = rows
+        .into_iter()
+        .map(|r| Ok::<_, sqlx::Error>((r.try_get::<i32, _>("priority")?, r)))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    shuffle_within_groups(&mut rows, |(priority, _)| *priority, &mut rand::rng());
     if rows.is_empty() {
         c.commit().await?;
         return Ok(());
@@ -167,7 +184,7 @@ async fn start(app: &App, owner: &str, now: DateTime<Utc>) -> Result<()> {
         .bind(now)
         .execute(&mut *c)
         .await?;
-    for (position, r) in rows.into_iter().enumerate() {
+    for (position, (_, r)) in rows.into_iter().enumerate() {
         let id: Uuid = r.try_get("id")?;
         sqlx::query("INSERT INTO review_items(id,session_id,card_id,card_version,direction,schedule_revision,position,available_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(Uuid::new_v4()).bind(sid).bind(id).bind(r.try_get::<i32,_>("current_version")?).bind(r.try_get::<String,_>("direction")?).bind(r.try_get::<i32,_>("revision")?).bind(position as i32).bind(now).execute(&mut *c).await?;
         sqlx::query("INSERT INTO review_introductions(card_id,introduced_at) VALUES($1,$2) ON CONFLICT DO NOTHING").bind(id).bind(now).execute(&mut *c).await?;
@@ -470,4 +487,54 @@ pub(crate) async fn handler(app: Arc<App>, request: Request) -> Result<Response>
         }
     }
     today(&app, &owner, Utc::now()).await.map(json_response)
+}
+#[cfg(test)]
+mod order_tests {
+    use super::shuffle_within_groups;
+    use rand::{SeedableRng, rngs::StdRng};
+    use std::collections::HashSet;
+    fn session(seed: u64) -> Vec<(i32, usize)> {
+        let mut items: Vec<(i32, usize)> = (0..20).map(|i| (i / 7, i as usize)).collect();
+        shuffle_within_groups(&mut items, |(p, _)| *p, &mut StdRng::seed_from_u64(seed));
+        items
+    }
+    #[test]
+    fn keeps_priority_groups_and_their_members() {
+        for seed in 0..50 {
+            let items = session(seed);
+            let priorities: Vec<i32> = items.iter().map(|(p, _)| *p).collect();
+            assert!(priorities.is_sorted(), "seed {seed}: {priorities:?}");
+            for (p, id) in &items {
+                assert_eq!(*p, (*id / 7) as i32, "card moved to another group");
+            }
+            let mut ids: Vec<usize> = items.iter().map(|(_, id)| *id).collect();
+            ids.sort();
+            assert_eq!(ids, (0..20).collect::<Vec<_>>());
+        }
+    }
+    #[test]
+    fn order_inside_each_group_is_not_fixed() {
+        let orders: Vec<Vec<(i32, usize)>> = (0..50).map(session).collect();
+        for group in 0..3 {
+            let inside: HashSet<Vec<usize>> = orders
+                .iter()
+                .map(|o| {
+                    o.iter()
+                        .filter(|(p, _)| *p == group)
+                        .map(|(_, id)| *id)
+                        .collect()
+                })
+                .collect();
+            assert!(inside.len() > 40, "group {group}: {} orders", inside.len());
+            let firsts: HashSet<usize> = orders
+                .iter()
+                .map(|o| o.iter().find(|(p, _)| *p == group).unwrap().1)
+                .collect();
+            assert!(
+                firsts.len() > 1,
+                "group {group} always starts with one card"
+            );
+        }
+        assert_eq!(session(7), session(7));
+    }
 }
