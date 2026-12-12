@@ -8,6 +8,9 @@ import { getDb } from "../src/lib/db";
 import { createAccount, createOwner, migrate } from "../src/lib/persistence";
 import { saveCard, changeCard } from "../src/lib/cards";
 import { saveCardSchema, cardCommandSchema } from "../src/lib/card-contracts";
+import { z } from "zod";
+import { gradeSchema } from "../src/lib/review-contracts";
+import { apiSchema } from "../src/lib/model";
 import {
   disposablePostgres,
   freePort,
@@ -21,6 +24,8 @@ let endpoint: string;
 let origin: string;
 let owner: string;
 let calls = 0;
+type GradingRequest = { system: string; schema: unknown };
+let gradingRequest: GradingRequest | undefined;
 const password = "isolated-password-1234";
 const expiredReminder = "0".repeat(64);
 const save = {
@@ -75,6 +80,11 @@ beforeAll(async () => {
       return;
     }
     await delay(250);
+    if (payload.system.startsWith("You assess"))
+      gradingRequest = {
+        system: payload.system,
+        schema: payload.output_config.format.schema,
+      };
     const body =
       payload.system.startsWith("You assess")
         ? { verdict: "correct", reason: "Fixture judgment.", correction: null }
@@ -463,6 +473,7 @@ describe.sequential(
       const started = await request("/api/reviews", post({ action: "start" }));
       expect(started.status).toBe(200);
       const question = (await started.json()).session.item;
+      gradingRequest = undefined;
       const answer = "a model-checked alternative";
       const check = { action: "check", itemId: question.id, answer };
       const previous = calls;
@@ -478,6 +489,10 @@ describe.sequential(
         200, 200, 409,
       ]);
       expect(calls - previous).toBe(1);
+      // Rust sends the same enforced non-empty reason and stated bound as Node.
+      const sent = gradingRequest as GradingRequest | undefined;
+      expect(sent?.schema).toEqual(apiSchema(z.toJSONSchema(gradeSchema)));
+      expect(sent?.system).toContain("at most 200 characters");
       const action = {
         action: "finalize",
         itemId: question.id,

@@ -5,6 +5,7 @@ import {
   gradeAnswer,
 } from "../src/lib/grading";
 
+const reasonPattern = "^\\S[\\s\\S]*$";
 const config = {
   baseURL: "http://127.0.0.1:4000/v1",
   apiKey: "fixture-only",
@@ -150,6 +151,42 @@ describe("answer verification adapter", () => {
       ),
     ).rejects.toMatchObject({ code: "invalid_grade" });
     expect(offline).toHaveBeenCalledTimes(2);
+  });
+  it("enforces a non-empty reason in the request and rejects the recorded empty-reason response", async () => {
+    // Shape of the 601-609 byte production failures on 2026-12-07 and 2026-12-12.
+    const recorded = { verdict: "correct", reason: "", correction: null };
+    const fetcher = vi.fn(
+      async (_url: URL | string | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        const reason = body.output_config.format.schema.properties.reason;
+        expect(reason).toEqual({ type: "string", pattern: "^\\S[\\s\\S]*$" });
+        expect(body.system).toContain("at most 200 characters");
+        return completed(recorded);
+      },
+    );
+    const content = {
+      russian: "дровосек",
+      english: "lumberjack",
+      sense: "",
+      context: "",
+      note: "",
+    };
+    await expect(
+      gradeAnswer(content, "en-ru", "Дровосек", config, fetcher),
+    ).rejects.toMatchObject({ code: "invalid_grade" });
+    for (const reason of ["", "   ", "x".repeat(401)])
+      await expect(
+        gradeAnswer(
+          content,
+          "en-ru",
+          "Дровосек",
+          config,
+          vi.fn().mockResolvedValue(completed({ ...recorded, reason })),
+        ),
+      ).rejects.toMatchObject({ code: "invalid_grade" });
+    expect(new RegExp(reasonPattern).test("")).toBe(false);
+    expect(new RegExp(reasonPattern).test(" leading space")).toBe(false);
+    expect(new RegExp(reasonPattern).test("Same meaning.\nOK")).toBe(true);
   });
   it("rejects malformed verdicts and makes timeout/endpoint failure non-grading outcomes", async () => {
     const malformed = vi

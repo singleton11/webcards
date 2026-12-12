@@ -12,7 +12,14 @@ export const gradeSchema = z
       "incorrect",
       "needs_review",
     ]),
-    reason: z.string().trim().min(1).max(400),
+    // Structured outputs enforce this pattern but ignore length limits: it is what
+    // keeps the model from returning an empty reason. The prompt states the bound.
+    reason: z
+      .string()
+      .trim()
+      .regex(/^\S[\s\S]*$/)
+      .min(1)
+      .max(400),
     correction: z.string().trim().max(1000).nullable(),
   })
   .strict();
