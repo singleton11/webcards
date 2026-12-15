@@ -112,9 +112,11 @@ export function DailyReview() {
         command.action === "finalize" && current?.id === command.itemId
           ? { itemId: command.itemId, cardId: current.cardId }
           : null;
-      if (rated) await baselines.current.get(rated.itemId);
+      // Never wait on the lookup: without a baseline by now, stay silent.
+      const known = rated ? tracker.current.has(rated.itemId) : false;
+      if (rated && !known) tracker.current.discard(rated.itemId);
       setToday(await request(command));
-      if (rated) void celebrate(rated.itemId, rated.cardId);
+      if (rated && known) void celebrate(rated.itemId, rated.cardId);
     } catch (e) {
       setError(
         e instanceof Error

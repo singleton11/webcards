@@ -119,6 +119,13 @@ describe("promotion tracking", () => {
     t.remember("a", 3);
     expect(t.settle("a", 3)).toBeNull();
   });
+  it("ignores a baseline that arrives after the item was discarded", () => {
+    const t = new PromotionTracker();
+    t.discard("a");
+    t.remember("a", 2);
+    expect(t.has("a")).toBe(false);
+    expect(t.settle("a", 3)).toBeNull();
+  });
   it("stays silent when no baseline is known", () => {
     expect(new PromotionTracker().settle("x", 6)).toBeNull();
   });

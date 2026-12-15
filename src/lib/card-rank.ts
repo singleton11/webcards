@@ -60,6 +60,11 @@ export class PromotionTracker {
   has(itemId: string) {
     return this.baselines.has(itemId);
   }
+  // No baseline arrived in time: ignore any that shows up later.
+  discard(itemId: string) {
+    this.baselines.delete(itemId);
+    this.settled.add(itemId);
+  }
   settle(itemId: string, correct: number): Rank | null {
     const before = this.baselines.get(itemId);
     if (before === undefined) return null;

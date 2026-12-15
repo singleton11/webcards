@@ -243,6 +243,30 @@ test.describe("card collection", () => {
     await page.getByRole("button", { name: "Continue with result" }).click();
     await expect(page.getByText(/Promoted to Learned/)).toHaveCount(1);
   });
+  test("a stalled rank lookup never delays finalizing a review", async ({
+    page,
+  }) => {
+    const card = await seed(page, 0);
+    await giveCorrect(card.id, 2);
+    await page.route(/\/api\/cards\/[0-9a-f-]{36}$/, async (route) => {
+      await new Promise((r) => setTimeout(r, 12000));
+      await route.abort().catch(() => undefined);
+    });
+    await page.goto("/today");
+    await page.getByRole("button", { name: "Start review" }).click();
+    await answerCurrent(page, card, true);
+    const started = Date.now();
+    await page.getByRole("button", { name: "Continue with result" }).click();
+    await expect(page.getByText("You're all caught up.")).toBeVisible({
+      timeout: 2000,
+    });
+    expect(Date.now() - started).toBeLessThan(2500);
+    await expect(page.getByText(/Promoted to/)).toHaveCount(0);
+    expect(
+      (await (await page.request.get("/api/cards/" + card.id)).json()).card
+        .reviewStats.correct,
+    ).toBe(3);
+  });
   test("respects reduced motion and stays usable on a phone", async ({
     page,
   }) => {
