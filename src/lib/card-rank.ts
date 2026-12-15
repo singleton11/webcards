@@ -46,6 +46,14 @@ export function countByRank(cards: { reviewStats: { correct: number } }[]) {
   return counts;
 }
 
+// Background counting fetches one page at a time and never more than this many
+// (1,000 cards at 50 per page); beyond that the summary says it is partial.
+export const MAX_COUNT_PAGES = 20;
+export function pagesToCount(total: number, pageSize: number) {
+  if (!(total > 0) || !(pageSize > 0)) return 0;
+  return Math.min(Math.ceil(total / pageSize), MAX_COUNT_PAGES);
+}
+
 // Decides when a review should be celebrated. A baseline is recorded per review
 // item before it is finalized; the first baseline wins so a retry that already
 // includes the committed answer cannot erase the promotion, and each item can

@@ -167,21 +167,66 @@ test.describe("card collection", () => {
       "Learned",
     );
   });
-  test("collection counts never claim a total for unloaded or filtered cards", async ({
+  test("counts the whole matching collection across pages without scrolling", async ({
+    page,
+  }) => {
+    const cards = [];
+    for (let i = 0; i < 52; i++) cards.push(await seed(page, i));
+    await giveCorrect(cards[0].id, 10); // oldest card: only on page 2
+    await giveCorrect(cards[1].id, 1); // page 2 as well
+    await page.goto("/list");
+    const summary = page.getByRole("region", { name: "Collection" });
+    await expect(summary).toContainText("All 52 active cards");
+    for (const [rank, n] of [
+      ["New", 50],
+      ["Familiar", 1],
+      ["Learned", 0],
+      ["Mastered", 0],
+      ["Legendary", 1],
+    ] as const)
+      await expect(
+        summary.getByText(rank + " " + n, { exact: true }),
+      ).toBeVisible();
+    // Manual list pagination is unchanged: only the first page is displayed.
+    await expect(page.locator("article.vocabulary-card")).toHaveCount(50);
+    await expect(
+      page.getByRole("button", { name: "Load more cards" }),
+    ).toBeVisible();
+  });
+  test("falls back to honest loaded counts when counting fails, and can retry", async ({
     page,
   }) => {
     for (let i = 0; i < 52; i++) await seed(page, i);
     await page.route(/\/api\/cards\?.*page=2/, (route) => route.abort());
     await page.goto("/list");
     const summary = page.getByRole("region", { name: "Collection" });
-    await expect(summary).toContainText("Counting the 50 cards loaded so far");
-    await expect(summary).not.toContainText("52 active cards");
+    await expect(summary).toContainText("Counting 50 of 52 cards");
+    await expect(summary).not.toContainText("All 52");
     await page.unrouteAll();
+    await summary.getByRole("button", { name: "Retry counting" }).click();
+    await expect(summary).toContainText("All 52 active cards");
+  });
+  test("restarts counting for search and status, ignoring slow earlier requests", async ({
+    page,
+  }) => {
+    for (let i = 0; i < 52; i++) await seed(page, i);
+    await page.route(/\/api\/cards\?.*page=2/, async (route) => {
+      await new Promise((r) => setTimeout(r, 2500));
+      await route.continue().catch(() => undefined);
+    });
+    await page.goto("/list");
+    const summary = page.getByRole("region", { name: "Collection" });
+    await expect(summary).toContainText("Counting 50 of 52 cards");
     await page.getByLabel("Search vocabulary").fill("bank 7");
     await page.getByRole("button", { name: "Search" }).click();
-    await expect(summary).toContainText("1 active card matching your search");
+    await expect(summary).toContainText(
+      "All 1 active card matching your search",
+    );
     await page.getByRole("button", { name: "Archived" }).click();
-    await expect(summary).toContainText("0 archived cards");
+    await expect(summary).toContainText("All 0 archived cards");
+    await page.waitForTimeout(3500); // the slow first request has now finished
+    await expect(summary).toContainText("All 0 archived cards");
+    await expect(summary).not.toContainText("52");
   });
   test("celebrates a promotion after a confirmed review, even on the last card, without blocking", async ({
     page,

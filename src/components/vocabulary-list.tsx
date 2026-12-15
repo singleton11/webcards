@@ -1,11 +1,15 @@
 "use client";
 import { CardReviewStats } from "@/components/card-review-stats";
-import { CollectionSummary, RankBadge } from "@/components/card-rank";
-import { cardRank } from "@/lib/card-rank";
+import {
+  CollectionSummary,
+  RankBadge,
+  type CollectionCount,
+} from "@/components/card-rank";
+import { cardRank, countByRank, pagesToCount } from "@/lib/card-rank";
 import { Link } from "react-router";
 import { useEffect, useRef, useState } from "react";
 import { cardRequest } from "@/lib/card-client";
-import type { CardList } from "@/lib/card-contracts";
+import type { Card, CardList } from "@/lib/card-contracts";
 
 export function VocabularyList() {
   const [draft, setDraft] = useState("");
@@ -55,6 +59,55 @@ export function VocabularyList() {
   );
 }
 
+// Counts the whole matching collection in the background, one page at a time,
+// independently of the displayed (manually paginated) list. Aborted when the
+// filter changes or the component unmounts; failures keep the honest partial count.
+function useCollectionCount(query: string, status: string) {
+  const [retry, setRetry] = useState(0);
+  const [count, setCount] = useState<CollectionCount | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const seen = new Map<string, Card>();
+    const publish = (total: number, state: CollectionCount["state"]) =>
+      setCount({
+        counts: countByRank([...seen.values()]),
+        counted: seen.size,
+        total,
+        state,
+      });
+    void (async () => {
+      let total = 0;
+      try {
+        for (let page = 1; ; page++) {
+          const params = new URLSearchParams({
+            q: query,
+            status,
+            page: String(page),
+          });
+          const result = await cardRequest<CardList>(
+            "/api/cards?" + params,
+            undefined,
+            AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+          );
+          if (controller.signal.aborted) return;
+          total = result.total;
+          for (const card of result.cards) seen.set(card.id, card);
+          const needed = Math.ceil(total / result.pageSize);
+          if (page >= needed || !result.cards.length)
+            return publish(total, "done");
+          if (page >= pagesToCount(total, result.pageSize))
+            return publish(total, "capped");
+          publish(total, "counting");
+        }
+      } catch {
+        if (!controller.signal.aborted) publish(total, "failed");
+      }
+    })();
+    return () => controller.abort();
+  }, [query, status, retry]);
+  return { count, retry: () => setRetry((n) => n + 1) };
+}
+
 function VocabularyResults({
   query,
   status,
@@ -66,6 +119,7 @@ function VocabularyResults({
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<CardList | null>(null);
   const [error, setError] = useState("");
+  const collection = useCollectionCount(query, status);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
@@ -131,12 +185,14 @@ function VocabularyResults({
             {data.total} {status} {data.total === 1 ? "card" : "cards"}
             {query ? " matching your search" : ""}
           </p>
-          <CollectionSummary
-            cards={data.cards}
-            total={data.total}
-            status={status}
-            query={query}
-          />
+          {collection.count && (
+            <CollectionSummary
+              count={collection.count}
+              status={status}
+              query={query}
+              onRetry={collection.retry}
+            />
+          )}
           {data.cards.length ? (
             <div className="vocabulary-grid">
               {data.cards.map((card) => (

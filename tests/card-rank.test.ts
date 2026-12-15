@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   RANKS,
+  MAX_COUNT_PAGES,
   PromotionTracker,
+  pagesToCount,
   cardRank,
   countByRank,
   rankProgress,
@@ -128,5 +130,17 @@ describe("promotion tracking", () => {
   });
   it("stays silent when no baseline is known", () => {
     expect(new PromotionTracker().settle("x", 6)).toBeNull();
+  });
+});
+
+describe("collection counting bound", () => {
+  it("fetches exactly the pages needed, never more than the cap", () => {
+    expect(pagesToCount(0, 50)).toBe(0);
+    expect(pagesToCount(50, 50)).toBe(1);
+    expect(pagesToCount(87, 50)).toBe(2);
+    expect(pagesToCount(52, 50)).toBe(2);
+    expect(pagesToCount(10_000_000, 50)).toBe(MAX_COUNT_PAGES);
+    expect(pagesToCount(Number.NaN, 50)).toBe(0);
+    expect(pagesToCount(10, 0)).toBe(0);
   });
 });

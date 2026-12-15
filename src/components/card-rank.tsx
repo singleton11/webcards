@@ -1,5 +1,4 @@
-import { RANKS, countByRank, rankProgress, type Rank } from "@/lib/card-rank";
-import type { Card } from "@/lib/card-contracts";
+import { RANKS, rankProgress, type Rank, type RankId } from "@/lib/card-rank";
 
 export function RankBadge({ rank }: { rank: Rank }) {
   return (
@@ -54,26 +53,43 @@ export function CardRankPanel({ correct }: { correct: number }) {
   );
 }
 
+export type CollectionCount = {
+  counts: Record<RankId, number>;
+  counted: number;
+  total: number;
+  state: "counting" | "done" | "failed" | "capped";
+};
+
 export function CollectionSummary({
-  cards,
-  total,
+  count,
   status,
   query,
+  onRetry,
 }: {
-  cards: Card[];
-  total: number;
+  count: CollectionCount;
   status: "active" | "archived";
   query: string;
+  onRetry: () => void;
 }) {
-  const counts = countByRank(cards);
-  const complete = cards.length >= total;
-  const scope = `${status}${total === 1 ? " card" : " cards"}${query ? " matching your search" : ""}`;
+  const { counts, counted, total, state } = count;
+  const scope = `${status} ${total === 1 ? "card" : "cards"}${query ? " matching your search" : ""}`;
   return (
     <section className="collection-summary" aria-label="Collection">
       <p>
-        {complete
+        {state === "done"
           ? `All ${total} ${scope}`
-          : `Counting the ${cards.length} cards loaded so far (${total} in this list). Load the rest to include them.`}
+          : state === "capped"
+            ? `Counting the first ${counted} of ${total} ${scope}`
+            : state === "failed"
+              ? total
+                ? `Counting ${counted} of ${total} cards; the rest could not be loaded.`
+                : "Could not count your cards."
+              : `Counting ${counted} of ${total} cards…`}{" "}
+        {state === "failed" && (
+          <button type="button" className="text-button" onClick={onRetry}>
+            Retry counting
+          </button>
+        )}
       </p>
       <ul>
         {RANKS.map((rank) => (
