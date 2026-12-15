@@ -1,6 +1,10 @@
 "use client";
 import { Link } from "react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PromotionToast } from "./card-rank";
+import { PromotionTracker, type Rank } from "@/lib/card-rank";
+import { cardRequest } from "@/lib/card-client";
+import type { Card } from "@/lib/card-contracts";
 import { EveningReminder } from "./evening-reminder";
 import type { ReviewCommand, Today } from "@/lib/review-contracts";
 
@@ -29,7 +33,25 @@ const verdicts = {
   reveal: { label: "Answer revealed", icon: "↗" },
 };
 
+// Rank feedback is decorative and best-effort: a failed lookup stays silent and
+// never delays or blocks the review itself.
+async function lookup(cardId: string) {
+  return (
+    await cardRequest<{ card: Card }>(
+      "/api/cards/" + cardId,
+      undefined,
+      AbortSignal.timeout(4000),
+    )
+  ).card;
+}
+
 export function DailyReview() {
+  const tracker = useRef(new PromotionTracker());
+  const baselines = useRef(new Map<string, Promise<void>>());
+  const [promotion, setPromotion] = useState<{
+    rank: Rank;
+    name: string;
+  } | null>(null);
   const [today, setToday] = useState<Today | null>(null);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
@@ -50,12 +72,49 @@ export function DailyReview() {
   useEffect(() => {
     setAnswer(current?.answer ?? "");
   }, [current?.id, current?.answer]);
+  useEffect(() => {
+    if (!current || tracker.current.has(current.id)) return;
+    if (!baselines.current.has(current.id))
+      baselines.current.set(
+        current.id,
+        lookup(current.cardId).then(
+          (card) =>
+            tracker.current.remember(current.id, card.reviewStats.correct),
+          () => undefined,
+        ),
+      );
+  }, [current]);
+  useEffect(() => {
+    if (!promotion) return;
+    const timer = setTimeout(() => setPromotion(null), 10000);
+    return () => clearTimeout(timer);
+  }, [promotion]);
+  async function celebrate(itemId: string, cardId: string) {
+    try {
+      const card = await lookup(cardId);
+      const rank = tracker.current.settle(itemId, card.reviewStats.correct);
+      baselines.current.delete(itemId);
+      if (rank)
+        setPromotion({
+          rank,
+          name: card.content.english + " / " + card.content.russian,
+        });
+    } catch {
+      // Feedback only; the confirmed review is already saved.
+    }
+  }
   async function act(command: ReviewCommand) {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
+      const rated =
+        command.action === "finalize" && current?.id === command.itemId
+          ? { itemId: command.itemId, cardId: current.cardId }
+          : null;
+      if (rated) await baselines.current.get(rated.itemId);
       setToday(await request(command));
+      if (rated) void celebrate(rated.itemId, rated.cardId);
     } catch (e) {
       setError(
         e instanceof Error
@@ -75,6 +134,11 @@ export function DailyReview() {
   return (
     <main className="review-page">
       <h1 className="page-title">Today</h1>
+      <PromotionToast
+        rank={promotion?.rank ?? null}
+        name={promotion?.name ?? ""}
+        onDismiss={() => setPromotion(null)}
+      />
       <EveningReminder />
       {error && (
         <div className="error-banner" role="alert">

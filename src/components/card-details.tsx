@@ -1,5 +1,6 @@
 "use client";
 import { CardReviewStats } from "@/components/card-review-stats";
+import { CardRankPanel } from "@/components/card-rank";
 import { Link } from "react-router";
 import { useRef, useState } from "react";
 import type { Card, CardContent, CardResult } from "@/lib/card-contracts";
@@ -225,6 +226,7 @@ export function CardDetails({ initialCard }: { initialCard: Card }) {
                   </>
                 )}
               </dl>
+              <CardRankPanel correct={card.reviewStats.correct} />
               <CardReviewStats stats={card.reviewStats} />
               <div className="card-actions">
                 <button

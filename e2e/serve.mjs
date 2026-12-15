@@ -23,57 +23,56 @@ const mock = createServer(async (req, res) => {
   }
   const request = JSON.parse(raw),
     input = JSON.parse(request.messages[0].content);
-  const payload =
-    request.system?.startsWith("You assess")
+  const payload = request.system?.startsWith("You assess")
+    ? {
+        verdict:
+          input.answer === "typpo"
+            ? "typo"
+            : input.answer === "unclear"
+              ? "needs_review"
+              : input.answer === "shore"
+                ? "correct"
+                : input.answer === "close"
+                  ? "partial"
+                  : "incorrect",
+        reason: "Fixture judgment for the saved meaning.",
+        correction: input.reference,
+      }
+    : input.text === "bank" && !input.context
       ? {
-          verdict:
-            input.answer === "typpo"
-              ? "typo"
-              : input.answer === "unclear"
-                ? "needs_review"
-                : input.answer === "shore"
-                  ? "correct"
-                  : input.answer === "close"
-                    ? "partial"
-                    : "incorrect",
-          reason: "Fixture judgment for the saved meaning.",
-          correction: input.reference,
+          status: "needs_context",
+          alternatives: [],
+          clarification: "A financial institution or a river bank?",
         }
-      : input.text === "bank" && !input.context
+      : input.text === "лук"
         ? {
-            status: "needs_context",
-            alternatives: [],
-            clarification: "A financial institution or a river bank?",
+            status: "ok",
+            alternatives: [
+              {
+                translation: "onion",
+                sense: "vegetable",
+                note: "Used in cooking.",
+              },
+              {
+                translation: "bow",
+                sense: "archery weapon",
+                note: "Used with arrows.",
+              },
+            ],
+            clarification: null,
           }
-        : input.text === "лук"
-          ? {
-              status: "ok",
-              alternatives: [
-                {
-                  translation: "onion",
-                  sense: "vegetable",
-                  note: "Used in cooking.",
-                },
-                {
-                  translation: "bow",
-                  sense: "archery weapon",
-                  note: "Used with arrows.",
-                },
-              ],
-              clarification: null,
-            }
-          : {
-              status: "ok",
-              alternatives: [
-                {
-                  translation:
-                    input.target === "en" ? "good morning" : "доброе утро",
-                  sense: "greeting",
-                  note: "A friendly greeting.",
-                },
-              ],
-              clarification: null,
-            };
+        : {
+            status: "ok",
+            alternatives: [
+              {
+                translation:
+                  input.target === "en" ? "good morning" : "доброе утро",
+                sense: "greeting",
+                note: "A friendly greeting.",
+              },
+            ],
+            clarification: null,
+          };
   const completed = {
     type: "message",
     stop_reason: "end_turn",
@@ -130,6 +129,8 @@ async function shutdown() {
     started = false;
   }
   rmSync(root, { recursive: true, force: true });
+  if (process.env.WEBCARDS_E2E_DB_URL_FILE)
+    rmSync(process.env.WEBCARDS_E2E_DB_URL_FILE, { force: true });
   return true;
 }
 for (const signal of ["SIGINT", "SIGTERM"])
@@ -167,6 +168,11 @@ try {
     { stdio: "ignore" },
   );
   started = true;
+  if (process.env.WEBCARDS_E2E_DB_URL_FILE)
+    writeFileSync(
+      process.env.WEBCARDS_E2E_DB_URL_FILE,
+      "postgresql://webcards_test@127.0.0.1:" + dbPort + "/postgres",
+    );
   await new Promise((resolve) => mock.listen(modelPort, "127.0.0.1", resolve));
   const origin =
     process.env.WEBCARDS_E2E_HTTPS === "1"
@@ -204,7 +210,10 @@ try {
         : readFileSync("infra/Caddyfile", "utf8")),
   );
   children.push(
-    spawn(process.env.WEBCARDS_API_BIN || "./dist/webcards-api", [], { env, stdio: "inherit" }),
+    spawn(process.env.WEBCARDS_API_BIN || "./dist/webcards-api", [], {
+      env,
+      stdio: "inherit",
+    }),
   );
   children.push(
     spawn(

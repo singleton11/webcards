@@ -1,5 +1,7 @@
 "use client";
 import { CardReviewStats } from "@/components/card-review-stats";
+import { CollectionSummary, RankBadge } from "@/components/card-rank";
+import { cardRank } from "@/lib/card-rank";
 import { Link } from "react-router";
 import { useEffect, useRef, useState } from "react";
 import { cardRequest } from "@/lib/card-client";
@@ -129,11 +131,20 @@ function VocabularyResults({
             {data.total} {status} {data.total === 1 ? "card" : "cards"}
             {query ? " matching your search" : ""}
           </p>
+          <CollectionSummary
+            cards={data.cards}
+            total={data.total}
+            status={status}
+            query={query}
+          />
           {data.cards.length ? (
             <div className="vocabulary-grid">
               {data.cards.map((card) => (
                 <article className="vocabulary-card" key={card.id}>
-                  <span className="eyebrow">{card.content.sense}</span>
+                  <div className="vocabulary-card-top">
+                    <span className="eyebrow">{card.content.sense}</span>
+                    <RankBadge rank={cardRank(card.reviewStats.correct)} />
+                  </div>
                   <h2 lang="en">
                     <Link to={"/list/" + card.id}>{card.content.english}</Link>
                   </h2>
